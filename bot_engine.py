@@ -1,0 +1,285 @@
+import json
+import os
+import time
+from datetime import datetime
+import requests
+
+STATE_FILE = "bot_state.json"
+
+DEFAULT_STATE = {
+    "balance_usdt": 1000.0,
+    "initial_balance": 1000.0,
+    "positions": [],
+    "trade_history": [],
+    "logs": [],
+    "settings": {
+        "trade_size_usdt": 50.0,
+        "max_open_positions": 3,
+        "min_liquidity_usd": 150000.0,
+        "min_volume_1h_usd": 75000.0,
+        "min_price_change_1h": 8.0,
+        "min_pool_age_hours": 24.0,
+        "max_daily_loss_pct": 3.0,
+        "take_profit_pct": 25.0,
+        "stop_loss_pct": -8.0,
+        "trailing_stop_pct": 7.0,
+        "allowed_chains": ["solana", "base", "ethereum"],
+    },
+}
+
+CHAIN_ID_MAP = {"ethereum": "1", "bsc": "56", "base": "8453", "arbitrum": "42161"}
+
+def load_state():
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                for k, v in DEFAULT_STATE.items():
+                    if k not in data:
+                        data[k] = v
+                for sk, sv in DEFAULT_STATE["settings"].items():
+                    if sk not in data["settings"]:
+                        data["settings"][sk] = sv
+                return data
+        except Exception:
+            pass
+    save_state(DEFAULT_STATE)
+    return json.loads(json.dumps(DEFAULT_STATE))
+
+def save_state(state):
+    state["logs"] = state["logs"][-80:]
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+def add_log(state, bot_name, msg):
+    ts = datetime.now().strftime("%H:%M:%S")
+    state["logs"].append(f"[{ts}] [{bot_name}] {msg}")
+
+def get_today_pnl(state):
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    return sum(
+        t.get("profit_usd", 0.0)
+        for t in state["trade_history"]
+        if str(t.get("time", "")).startswith(today_str)
+    )
+
+def run_scout_bot(state):
+    allowed_chains = state["settings"]["allowed_chains"]
+    candidates = []
+    seen = set()
+    dex_api = "https://api.dexscreener" + ".com"
+
+    try:
+        r = requests.get(f"{dex_api}/token-boosts/latest/v1", timeout=15)
+        boosts = r.json() if r.status_code == 200 else []
+    except Exception as e:
+        add_log(state, "SCOUT", f"API-Fehler: {e}")
+        return []
+
+    for item in boosts[:25]:
+        chain = (item.get("chainId") or "").lower()
+        addr = item.get("tokenAddress") or ""
+        if chain not in allowed_chains or not addr or addr in seen:
+            continue
+        seen.add(addr)
+        try:
+            pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=10)
+            if pr.status_code == 200:
+                pairs = pr.json().get("pairs") or []
+                if pairs:
+                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                    candidates.append(best)
+        except Exception:
+            continue
+
+    add_log(state, "SCOUT", f"{len(candidates)} aktive DEX-Pools gescannt.")
+    return candidates
+
+def check_goplus_security(chain, token_address):
+    gp_api = "https://api.gopluslabs" + ".io/api/v1"
+    if chain == "solana":
+        try:
+            res = requests.get(f"{gp_api}/solana/token_security?contract_addresses={token_address}", timeout=10)
+            if res.status_code == 200:
+                info = (res.json().get("result") or {}).get(token_address) or {}
+                if info.get("non_transferable") == "1":
+                    return False, "Nicht handelbar"
+                if (info.get("freezable") or {}).get("status") == 1:
+                    return False, "Freeze aktiv"
+                if (info.get("mintable") or {}).get("status") == 1:
+                    return False, "Minting aktiv"
+            return True, "Solana OK"
+        except Exception:
+            return True, "Security-API Timeout"
+
+    cid = CHAIN_ID_MAP.get(chain)
+    if not cid:
+        return True, "Chain OK"
+    try:
+        res = requests.get(f"{gp_api}/token_security/{cid}?contract_addresses={token_address}", timeout=10)
+        if res.status_code == 200:
+            info = (res.json().get("result") or {}).get(token_address.lower()) or {}
+            if info.get("is_honeypot") == "1":
+                return False, "HONEYPOT!"
+            if info.get("cannot_sell_all") == "1":
+                return False, "Verkaufssperre!"
+            if float(info.get("sell_tax") or 0) > 0.08 or float(info.get("buy_tax") or 0) > 0.08:
+                return False, "Zu hohe Steuer (>8%)"
+        return True, "EVM OK"
+    except Exception:
+        return True, "Security-API Timeout"
+
+def run_guardian_bot(state, candidates):
+    cfg = state["settings"]
+    open_addrs = {pos["token_address"] for pos in state["positions"]}
+    approved = []
+    now_ms = time.time() * 1000
+
+    for pair in candidates:
+        if len(state["positions"]) + len(approved) >= cfg["max_open_positions"]:
+            break
+        base = pair.get("baseToken") or {}
+        symbol = base.get("symbol") or "UNKNOWN"
+        addr = base.get("address") or ""
+        chain = (pair.get("chainId") or "").lower()
+        if not addr or addr in open_addrs:
+            continue
+
+        # 1. Pool-Mindestalter prüfen (Schutz vor brandneuen Rugpull-Coins)
+        created_ms = pair.get("pairCreatedAt")
+        if created_ms:
+            age_hours = (now_ms - float(created_ms)) / (1000 * 3600)
+            if age_hours < cfg["min_pool_age_hours"]:
+                add_log(state, "GUARDIAN", f"Abgelehnt {symbol}: Pool zu jung ({age_hours:.1f}h < {cfg['min_pool_age_hours']:.0f}h).")
+                continue
+
+        liq = float((pair.get("liquidity") or {}).get("usd") or 0)
+        vol_1h = float((pair.get("volume") or {}).get("h1") or 0)
+        c1h = float((pair.get("priceChange") or {}).get("h1") or 0)
+        c24h = float((pair.get("priceChange") or {}).get("h24") or 0)
+        txns = (pair.get("txns") or {}).get("h1") or {}
+        buys, sells = int(txns.get("buys") or 0), int(txns.get("sells") or 0)
+        price = float(pair.get("priceUsd") or 0)
+
+        if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"] or c1h < cfg["min_price_change_1h"]:
+            continue
+
+        # 2. Trend- & Überhitzungs-Check (24h muss positiv sein, aber nicht >150% überkauft)
+        if c24h <= 0 or c24h > 150.0:
+            add_log(state, "GUARDIAN", f"Abgelehnt {symbol}: 24h-Trend ungeeignet ({c24h:+.1f}%).")
+            continue
+
+        if buys <= sells:
+            add_log(state, "GUARDIAN", f"Abgelehnt {symbol}: Mehr Verkäufe ({buys}B/{sells}S).")
+            continue
+
+        safe, msg = check_goplus_security(chain, addr)
+        if not safe:
+            add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
+            continue
+
+        add_log(state, "GUARDIAN", f"FREIGEGEBEN {symbol} ({chain}): +{c1h:.1f}% (1h), +{c24h:.1f}% (24h), Liq ${liq:,.0f} [{msg}]")
+        approved.append({
+            "symbol": symbol,
+            "name": base.get("name") or symbol,
+            "chain": chain,
+            "token_address": addr,
+            "price_usd": price,
+            "dex_url": pair.get("url") or "",
+        })
+    return approved
+
+def run_trader_bot(state, approved_tokens):
+    cfg = state["settings"]
+    dex_api = "https://api.dexscreener" + ".com"
+    remaining = []
+
+    # 1. Bestehende Positionen IMMER überwachen & schützen
+    for pos in state["positions"]:
+        addr = pos["token_address"]
+        cur_price = pos["current_price"]
+        try:
+            r = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=10)
+            if r.status_code == 200:
+                pairs = r.json().get("pairs") or []
+                if pairs:
+                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                    p_val = float(best.get("priceUsd") or 0)
+                    if p_val > 0:
+                        cur_price = p_val
+        except Exception:
+            pass
+
+        pos["current_price"] = cur_price
+        if cur_price > pos["highest_price"]:
+            pos["highest_price"] = cur_price
+
+        pnl = ((cur_price - pos["entry_price"]) / pos["entry_price"]) * 100
+        drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
+        pos["pnl_pct"] = round(pnl, 2)
+
+        reason = None
+        if pnl >= cfg["take_profit_pct"]:
+            reason = f"Take-Profit (+{pnl:.1f}%)"
+        elif pnl <= cfg["stop_loss_pct"]:
+            reason = f"Stop-Loss ({pnl:.1f}%)"
+        elif pnl >= 8.0 and drop >= cfg["trailing_stop_pct"]:
+            reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
+
+        if reason:
+            net = pos["amount_tokens"] * cur_price * 0.985
+            profit = net - pos["invested_usdt"]
+            state["balance_usdt"] = round(state["balance_usdt"] + net, 2)
+            state["trade_history"].append({
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "symbol": pos["symbol"],
+                "chain": pos["chain"],
+                "invested": pos["invested_usdt"],
+                "returned": round(net, 2),
+                "profit_usd": round(profit, 2),
+                "pnl_pct": round(pnl, 2),
+                "reason": reason,
+            })
+            add_log(state, "TRADER", f"VERKAUFT {pos['symbol']}: {reason} | ${profit:+.2f}")
+        else:
+            remaining.append(pos)
+
+    state["positions"] = remaining
+
+    # 2. Tages-Verluststopp (Daily Drawdown Protection) prüfen vor neuen Käufen
+    today_pnl = get_today_pnl(state)
+    max_daily_loss_usd = -(state["initial_balance"] * (cfg["max_daily_loss_pct"] / 100.0))
+    if today_pnl <= max_daily_loss_usd:
+        if approved_tokens:
+            add_log(state, "TRADER", f"KAPITALSCHUTZ AKTIV: Tagesverlust ({today_pnl:+.2f} $) erreicht Limit ({max_daily_loss_usd:.2f} $). Keine neuen Käufe heute.")
+        return
+
+    for tok in approved_tokens:
+        size = cfg["trade_size_usdt"]
+        if state["balance_usdt"] < size or len(state["positions"]) >= cfg["max_open_positions"]:
+            break
+        tokens = (size * 0.985) / tok["price_usd"]
+        state["balance_usdt"] = round(state["balance_usdt"] - size, 2)
+        state["positions"].append({
+            "symbol": tok["symbol"],
+            "name": tok["name"],
+            "chain": tok["chain"],
+            "token_address": tok["token_address"],
+            "entry_price": tok["price_usd"],
+            "current_price": tok["price_usd"],
+            "highest_price": tok["price_usd"],
+            "amount_tokens": tokens,
+            "invested_usdt": size,
+            "pnl_pct": -1.5,
+            "opened_at": datetime.now().strftime("%H:%M:%S"),
+            "dex_url": tok["dex_url"],
+        })
+        add_log(state, "TRADER", f"GEKAUFT {tok['symbol']} ({tok['chain']}) für ${size:.2f}")
+
+def run_full_cycle():
+    state = load_state()
+    candidates = run_scout_bot(state)
+    approved = run_guardian_bot(state, candidates)
+    run_trader_bot(state, approved)
+    save_state(state)
+    return state
