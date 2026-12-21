@@ -38,7 +38,6 @@ def run_guardian_bot(state, candidates):
     approved = []
     now_ms = time.time() * 1000
 
-    # 4-Stunden-Cooldown für kürzlich verkaufte Coins (verhindert Endlosschleifen!)
     recent_symbols = set()
     for h in state["trade_history"][-25:]:
         try:
@@ -74,11 +73,8 @@ def run_guardian_bot(state, candidates):
 
         if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"] or c1h < cfg["min_price_change_1h"]:
             continue
-
-        # Frühphasen-Korridor: zwischen -10% (frische Trendwende) und +95% (noch vor Überhitzung)
         if c24h < -10.0 or c24h > 95.0:
             continue
-
         if buys <= sells:
             continue
 
