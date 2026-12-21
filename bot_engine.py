@@ -1,3 +1,108 @@
+import json
+import os
+import time
+from datetime import datetime
+import requests
+
+STATE_FILE = "bot_state.json"
+
+DEFAULT_STATE = {
+    "balance_usdt": 1000.0,
+    "initial_balance": 1000.0,
+    "positions": [],
+    "trade_history": [],
+    "logs": [],
+    "settings": {
+        "trade_size_usdt": 50.0,
+        "max_open_positions": 4,
+        "min_liquidity_usd": 20000.0,
+        "min_volume_1h_usd": 10000.0,
+        "min_price_change_1h": 4.0,
+        "min_pool_age_hours": 1.0,
+        "max_daily_loss_pct": 3.0,
+        "take_profit_pct": 25.0,
+        "stop_loss_pct": -11.0,
+        "trailing_stop_pct": 9.0,
+        "allowed_chains": ["solana", "base", "ethereum"],
+    },
+}
+
+CHAIN_ID_MAP = {"ethereum": "1", "bsc": "56", "base": "8453", "arbitrum": "42161"}
+
+def load_state():
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                for k, v in DEFAULT_STATE.items():
+                    if k not in data:
+                        data[k] = v
+                for sk, sv in DEFAULT_STATE["settings"].items():
+                    if sk not in data["settings"]:
+                        data["settings"][sk] = sv
+                return data
+        except Exception:
+            pass
+    save_state(DEFAULT_STATE)
+    return json.loads(json.dumps(DEFAULT_STATE))
+
+def save_state(state):
+    state["logs"] = state["logs"][-80:]
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+def add_log(state, bot_name, msg):
+    ts = datetime.now().strftime("%H:%M:%S")
+    state["logs"].append(f"[{ts}] [{bot_name}] {msg}")
+
+def get_today_pnl(state):
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    return sum(
+        t.get("profit_usd", 0.0)
+        for t in state["trade_history"]
+        if str(t.get("time", "")).startswith(today_str)
+    )
+
+def run_scout_bot(state):
+    allowed_chains = state["settings"]["allowed_chains"]
+    candidates = []
+    seen = set()
+    dex_api = "https://api.dexscreener" + ".com"
+
+    for q in ["SOL", "USDC", "WETH", "VIRTUAL", "AI"]:
+        try:
+            sr = requests.get(f"{dex_api}/latest/dex/search?q={q}", timeout=10)
+            if sr.status_code == 200:
+                for pair in (sr.json().get("pairs") or [])[:25]:
+                    chain = (pair.get("chainId") or "").lower()
+                    addr = (pair.get("baseToken") or {}).get("address") or ""
+                    if chain in allowed_chains and addr and addr not in seen:
+                        seen.add(addr)
+                        candidates.append(pair)
+        except Exception:
+            continue
+
+    try:
+        r = requests.get(f"{dex_api}/token-boosts/top/v1", timeout=15)
+        boosts = r.json() if r.status_code == 200 else []
+        for item in boosts[:15]:
+            chain = (item.get("chainId") or "").lower()
+            addr = item.get("tokenAddress") or ""
+            if chain not in allowed_chains or not addr or addr in seen:
+                continue
+            seen.add(addr)
+            pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=10)
+            if pr.status_code == 200:
+                pairs = pr.json().get("pairs") or []
+                if pairs:
+                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                    candidates.append(best)
+    except Exception as e:
+        add_log(state, "SCOUT", f"API-Hinweis: {e}")
+
+    add_log(state, "SCOUT", f"{len(candidates)} verschiedene DEX-Pools gescannt.")
+    return candidates
+
 def check_goplus_security(chain, token_address):
     gp_api = "https://api.gopluslabs" + ".io/api/v1"
     if chain == "solana":
