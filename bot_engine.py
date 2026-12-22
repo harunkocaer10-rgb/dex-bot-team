@@ -144,6 +144,7 @@ def run_guardian_bot(state, candidates):
     open_addrs = {pos["token_address"] for pos in state["positions"]}
     approved = []
     now_ms = time.time() * 1000
+    stats = {"liq_vol": 0, "c1h": 0, "c24h": 0, "buys": 0, "cool": 0}
 
     recent_symbols = set()
     for h in state["trade_history"][-25:]:
@@ -161,7 +162,10 @@ def run_guardian_bot(state, candidates):
         symbol = base.get("symbol") or "UNKNOWN"
         addr = base.get("address") or ""
         chain = (pair.get("chainId") or "").lower()
-        if not addr or addr in open_addrs or symbol in recent_symbols:
+        if not addr or addr in open_addrs:
+            continue
+        if symbol in recent_symbols:
+            stats["cool"] += 1
             continue
 
         created_ms = pair.get("pairCreatedAt")
@@ -178,11 +182,17 @@ def run_guardian_bot(state, candidates):
         buys, sells = int(txns.get("buys") or 0), int(txns.get("sells") or 0)
         price = float(pair.get("priceUsd") or 0)
 
-        if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"] or c1h < cfg["min_price_change_1h"]:
+        if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"]:
+            stats["liq_vol"] += 1
             continue
-        if c24h < -10.0 or c24h > 95.0:
+        if c1h < cfg["min_price_change_1h"]:
+            stats["c1h"] += 1
+            continue
+        if c24h < -20.0 or c24h > 250.0:
+            stats["c24h"] += 1
             continue
         if buys <= sells:
+            stats["buys"] += 1
             continue
 
         safe, msg = check_goplus_security(chain, addr)
@@ -200,6 +210,8 @@ def run_guardian_bot(state, candidates):
             "dex_url": pair.get("url") or "",
         })
         recent_symbols.add(symbol)
+
+    add_log(state, "GUARDIAN", f"Filter-Report: {len(approved)} OK | <1h-Ausbruch: {stats['c1h']} | <Liq/Vol: {stats['liq_vol']} | 24h-Limit: {stats['c24h']}")
     return approved
 
 def run_trader_bot(state, approved_tokens):
