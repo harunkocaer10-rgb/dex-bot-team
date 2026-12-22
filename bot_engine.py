@@ -67,42 +67,55 @@ def run_scout_bot(state):
     candidates = []
     seen = set()
     dex_api = "https://api.dexscreener" + ".com"
+    gecko_api = "https://api.geckoterminal" + ".com/api/v2"
+    gecko_map = {"solana": "solana", "base": "base", "ethereum": "eth", "bsc": "bsc", "arbitrum": "arbitrum"}
 
-    # 1. Breite Markt-Suche nach beweglichen DEX-Tokens (Solana, Base, Ethereum)
-    for q in ["SOL", "PUMP", "AI", "AGENT", "MEME", "CAT", "DOG", "PEPE", "BASE", "TRUMP"]:
-        try:
-            sr = requests.get(f"{dex_api}/latest/dex/search?q={q}", timeout=8)
-            if sr.status_code == 200:
-                for pair in (sr.json().get("pairs") or [])[:20]:
-                    chain = (pair.get("chainId") or "").lower()
-                    addr = (pair.get("baseToken") or {}).get("address") or ""
-                    if chain in allowed_chains and addr and addr not in seen:
+    # 1. Hochliquide Trending- & Top-Volumen-Pools von GeckoTerminal holen
+    for chain in allowed_chains:
+        net = gecko_map.get(chain)
+        if not net:
+            continue
+        for endpoint in [f"/networks/{net}/trending_pools", f"/networks/{net}/pools?sort=h1_volume_usd_desc"]:
+            try:
+                gr = requests.get(f"{gecko_api}{endpoint}", headers={"Accept": "application/json"}, timeout=10)
+                if gr.status_code == 200:
+                    for item in (gr.json().get("data") or [])[:15]:
+                        attr = item.get("attributes") or {}
+                        rel = item.get("relationships") or {}
+                        base_id = ((rel.get("base_token") or {}).get("data") or {}).get("id") or ""
+                        addr = base_id.split("_")[-1] if "_" in base_id else ""
+                        if not addr or addr in seen:
+                            continue
                         seen.add(addr)
-                        candidates.append(pair)
-        except Exception:
-            continue
+                        pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=8)
+                        if pr.status_code == 200:
+                            pairs = pr.json().get("pairs") or []
+                            if pairs:
+                                best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                                candidates.append(best)
+            except Exception:
+                continue
 
-    # 2. Zusätzlich neueste Boosts & Profile (geschützt durch 4h-Cooldown!)
-    for endpoint in ["/token-boosts/latest/v1", "/token-boosts/top/v1"]:
-        try:
-            r = requests.get(f"{dex_api}{endpoint}", timeout=10)
-            boosts = r.json() if r.status_code == 200 else []
-            for item in boosts[:15]:
-                chain = (item.get("chainId") or "").lower()
-                addr = item.get("tokenAddress") or ""
-                if chain not in allowed_chains or not addr or addr in seen:
-                    continue
-                seen.add(addr)
-                pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=8)
-                if pr.status_code == 200:
-                    pairs = pr.json().get("pairs") or []
-                    if pairs:
-                        best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
-                        candidates.append(best)
-        except Exception:
-            continue
+    # 2. Zusätzlich DexScreener Boosts prüfen
+    try:
+        r = requests.get(f"{dex_api}/token-boosts/top/v1", timeout=10)
+        boosts = r.json() if r.status_code == 200 else []
+        for item in boosts[:15]:
+            chain = (item.get("chainId") or "").lower()
+            addr = item.get("tokenAddress") or ""
+            if chain not in allowed_chains or not addr or addr in seen:
+                continue
+            seen.add(addr)
+            pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=8)
+            if pr.status_code == 200:
+                pairs = pr.json().get("pairs") or []
+                if pairs:
+                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                    candidates.append(best)
+    except Exception:
+        pass
 
-    add_log(state, "SCOUT", f"{len(candidates)} verschiedene DEX-Pools gescannt.")
+    add_log(state, "SCOUT", f"{len(candidates)} liquide DEX-Pools gescannt.")
     return candidates
 
 def check_goplus_security(chain, token_address):
