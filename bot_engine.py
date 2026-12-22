@@ -15,14 +15,14 @@ DEFAULT_STATE = {
     "settings": {
         "trade_size_usdt": 50.0,
         "max_open_positions": 4,
-        "min_liquidity_usd": 20000.0,
-        "min_volume_1h_usd": 10000.0,
-        "min_price_change_1h": 4.0,
+        "min_liquidity_usd": 30000.0,
+        "min_volume_1h_usd": 12000.0,
+        "min_price_change_1h": 3.5,
         "min_pool_age_hours": 1.0,
-        "max_daily_loss_pct": 3.0,
-        "take_profit_pct": 25.0,
+        "max_daily_loss_pct": 5.0,
+        "take_profit_pct": 150.0,
         "stop_loss_pct": -11.0,
-        "trailing_stop_pct": 9.0,
+        "trailing_stop_pct": 12.0,
         "allowed_chains": ["solana", "base", "ethereum"],
     },
 }
@@ -62,6 +62,7 @@ def get_today_pnl(state):
         for t in state["trade_history"]
         if str(t.get("time", "")).startswith(today_str)
     )
+
 def run_scout_bot(state):
     allowed_chains = state["settings"]["allowed_chains"]
     candidates = []
@@ -70,7 +71,6 @@ def run_scout_bot(state):
     gecko_api = "https://api.geckoterminal" + ".com/api/v2"
     gecko_map = {"solana": "solana", "base": "base", "ethereum": "eth", "bsc": "bsc", "arbitrum": "arbitrum"}
 
-    # 1. Hochliquide Trending- & Top-Volumen-Pools von GeckoTerminal holen
     for chain in allowed_chains:
         net = gecko_map.get(chain)
         if not net:
@@ -80,7 +80,6 @@ def run_scout_bot(state):
                 gr = requests.get(f"{gecko_api}{endpoint}", headers={"Accept": "application/json"}, timeout=10)
                 if gr.status_code == 200:
                     for item in (gr.json().get("data") or [])[:15]:
-                        attr = item.get("attributes") or {}
                         rel = item.get("relationships") or {}
                         base_id = ((rel.get("base_token") or {}).get("data") or {}).get("id") or ""
                         addr = base_id.split("_")[-1] if "_" in base_id else ""
@@ -96,7 +95,6 @@ def run_scout_bot(state):
             except Exception:
                 continue
 
-    # 2. Zusätzlich DexScreener Boosts prüfen
     try:
         r = requests.get(f"{dex_api}/token-boosts/top/v1", timeout=10)
         boosts = r.json() if r.status_code == 200 else []
@@ -117,7 +115,6 @@ def run_scout_bot(state):
 
     add_log(state, "SCOUT", f"{len(candidates)} liquide DEX-Pools gescannt.")
     return candidates
-
 def check_goplus_security(chain, token_address):
     gp_api = "https://api.gopluslabs" + ".io/api/v1"
     if chain == "solana":
@@ -157,7 +154,7 @@ def run_guardian_bot(state, candidates):
     open_addrs = {pos["token_address"] for pos in state["positions"]}
     approved = []
     now_ms = time.time() * 1000
-    stats = {"liq_vol": 0, "c1h": 0, "c24h": 0, "buys": 0, "cool": 0}
+    stats = {"liq_vol": 0, "c1h": 0, "m5": 0, "buys": 0, "spam": 0, "cool": 0}
 
     recent_symbols = set()
     for h in state["trade_history"][-25:]:
@@ -189,22 +186,43 @@ def run_guardian_bot(state, candidates):
 
         liq = float((pair.get("liquidity") or {}).get("usd") or 0)
         vol_1h = float((pair.get("volume") or {}).get("h1") or 0)
-        c1h = float((pair.get("priceChange") or {}).get("h1") or 0)
-        c24h = float((pair.get("priceChange") or {}).get("h24") or 0)
-        txns = (pair.get("txns") or {}).get("h1") or {}
-        buys, sells = int(txns.get("buys") or 0), int(txns.get("sells") or 0)
+        vol_m5 = float((pair.get("volume") or {}).get("m5") or 0)
+        pc = pair.get("priceChange") or {}
+        c5m = float(pc.get("m5") or 0)
+        c1h = float(pc.get("h1") or 0)
+        c24h = float(pc.get("h24") or 0)
+
+        tx5 = (pair.get("txns") or {}).get("m5") or {}
+        buys5, sells5 = int(tx5.get("buys") or 0), int(tx5.get("sells") or 0)
+        total_tx5 = buys5 + sells5
+
+        tx1 = (pair.get("txns") or {}).get("h1") or {}
+        total_tx1 = int(tx1.get("buys") or 0) + int(tx1.get("sells") or 0)
         price = float(pair.get("priceUsd") or 0)
 
         if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"]:
             stats["liq_vol"] += 1
             continue
-        if c1h < cfg["min_price_change_1h"]:
+
+        # 1. ANTI-VOLUME-BOT: 1-Cent-Spam-Bots herausfiltern (Durchschnitts-Order >= $25)
+        avg_order_5m = (vol_m5 / total_tx5) if total_tx5 > 0 else 0
+        avg_order_1h = (vol_1h / total_tx1) if total_tx1 > 0 else 0
+        if avg_order_5m < 25.0 or avg_order_1h < 20.0:
+            stats["spam"] += 1
+            continue
+
+        # 2. NICHT am Top kaufen: 1h darf maximal +12% gelaufen sein
+        if c1h < -8.0 or c1h > 12.0 or c24h < -20.0 or c24h > 180.0:
             stats["c1h"] += 1
             continue
-        if c24h < -20.0 or c24h > 250.0:
-            stats["c24h"] += 1
+
+        # 3. FRÜHER 5-Minuten-Impuls: Gerade erst anlaufende Bewegung (+2.5% bis +10% in 5m)
+        if c5m < 2.5 or c5m > 10.0 or vol_m5 < 2500.0:
+            stats["m5"] += 1
             continue
-        if buys <= sells:
+
+        # 4. Echter 5m-Käuferdruck (mindestens 30% mehr Käufe als Verkäufe in 5m)
+        if buys5 < 5 or buys5 <= sells5 * 1.3:
             stats["buys"] += 1
             continue
 
@@ -213,7 +231,7 @@ def run_guardian_bot(state, candidates):
             add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
             continue
 
-        add_log(state, "GUARDIAN", f"FREIGEGEBEN {symbol} ({chain}): +{c1h:.1f}% (1h), {c24h:+.1f}% (24h), Liq ${liq:,.0f}")
+        add_log(state, "GUARDIAN", f"FRÜH-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | Ø-Order ${avg_order_5m:.0f} | Liq ${liq:,.0f}")
         approved.append({
             "symbol": symbol,
             "name": base.get("name") or symbol,
@@ -224,7 +242,7 @@ def run_guardian_bot(state, candidates):
         })
         recent_symbols.add(symbol)
 
-    add_log(state, "GUARDIAN", f"Filter-Report: {len(approved)} OK | <1h-Ausbruch: {stats['c1h']} | <Liq/Vol: {stats['liq_vol']} | 24h-Limit: {stats['c24h']}")
+    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | 1h-Limit: {stats['c1h']} | <Liq/Vol: {stats['liq_vol']}")
     return approved
 
 def run_trader_bot(state, approved_tokens):
