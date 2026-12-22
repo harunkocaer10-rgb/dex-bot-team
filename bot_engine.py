@@ -237,6 +237,7 @@ def run_guardian_bot(state, candidates):
             "name": base.get("name") or symbol,
             "chain": chain,
             "token_address": addr,
+            "pair_address": pair.get("pairAddress") or "",
             "price_usd": price,
             "dex_url": pair.get("url") or "",
         })
@@ -252,15 +253,20 @@ def run_trader_bot(state, approved_tokens):
 
     for pos in state["positions"]:
         addr = pos["token_address"]
+        pair_addr = pos.get("pair_address") or ""
         cur_price = pos["current_price"]
         try:
-            r = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=10)
+            url = f"{dex_api}/latest/dex/pairs/{pos['chain']}/{pair_addr}" if pair_addr else f"{dex_api}/latest/dex/tokens/{addr}"
+            r = requests.get(url, timeout=10)
             if r.status_code == 200:
                 pairs = r.json().get("pairs") or []
                 if pairs:
-                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                    best = pairs[0] if pair_addr else max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
                     p_val = float(best.get("priceUsd") or 0)
-                    if p_val > 0:
+                    liq_now = float((best.get("liquidity") or {}).get("usd") or 0)
+                    # Anti-Glitch: Nur akzeptieren, wenn Liquidität >= $10.000 und kein >80% 45s-API-Sprung!
+                    jump_ratio = (p_val / cur_price) if cur_price > 0 else 1.0
+                    if p_val > 0 and liq_now >= 10000.0 and 0.3 <= jump_ratio <= 1.8:
                         cur_price = p_val
         except Exception:
             pass
@@ -317,6 +323,7 @@ def run_trader_bot(state, approved_tokens):
             "name": tok["name"],
             "chain": tok["chain"],
             "token_address": tok["token_address"],
+            "pair_address": tok.get("pair_address") or "",
             "entry_price": tok["price_usd"],
             "current_price": tok["price_usd"],
             "highest_price": tok["price_usd"],
