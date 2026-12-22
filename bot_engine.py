@@ -62,18 +62,18 @@ def get_today_pnl(state):
         for t in state["trade_history"]
         if str(t.get("time", "")).startswith(today_str)
     )
-
 def run_scout_bot(state):
     allowed_chains = state["settings"]["allowed_chains"]
     candidates = []
     seen = set()
     dex_api = "https://api.dexscreener" + ".com"
 
-    for q in ["SOL", "USDC", "WETH", "VIRTUAL", "AI"]:
+    # 1. Breite Markt-Suche nach beweglichen DEX-Tokens (Solana, Base, Ethereum)
+    for q in ["SOL", "PUMP", "AI", "AGENT", "MEME", "CAT", "DOG", "PEPE", "BASE", "TRUMP"]:
         try:
-            sr = requests.get(f"{dex_api}/latest/dex/search?q={q}", timeout=10)
+            sr = requests.get(f"{dex_api}/latest/dex/search?q={q}", timeout=8)
             if sr.status_code == 200:
-                for pair in (sr.json().get("pairs") or [])[:25]:
+                for pair in (sr.json().get("pairs") or [])[:20]:
                     chain = (pair.get("chainId") or "").lower()
                     addr = (pair.get("baseToken") or {}).get("address") or ""
                     if chain in allowed_chains and addr and addr not in seen:
@@ -82,23 +82,25 @@ def run_scout_bot(state):
         except Exception:
             continue
 
-    try:
-        r = requests.get(f"{dex_api}/token-boosts/top/v1", timeout=15)
-        boosts = r.json() if r.status_code == 200 else []
-        for item in boosts[:15]:
-            chain = (item.get("chainId") or "").lower()
-            addr = item.get("tokenAddress") or ""
-            if chain not in allowed_chains or not addr or addr in seen:
-                continue
-            seen.add(addr)
-            pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=10)
-            if pr.status_code == 200:
-                pairs = pr.json().get("pairs") or []
-                if pairs:
-                    best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
-                    candidates.append(best)
-    except Exception as e:
-        add_log(state, "SCOUT", f"API-Hinweis: {e}")
+    # 2. Zusätzlich neueste Boosts & Profile (geschützt durch 4h-Cooldown!)
+    for endpoint in ["/token-boosts/latest/v1", "/token-boosts/top/v1"]:
+        try:
+            r = requests.get(f"{dex_api}{endpoint}", timeout=10)
+            boosts = r.json() if r.status_code == 200 else []
+            for item in boosts[:15]:
+                chain = (item.get("chainId") or "").lower()
+                addr = item.get("tokenAddress") or ""
+                if chain not in allowed_chains or not addr or addr in seen:
+                    continue
+                seen.add(addr)
+                pr = requests.get(f"{dex_api}/latest/dex/tokens/{addr}", timeout=8)
+                if pr.status_code == 200:
+                    pairs = pr.json().get("pairs") or []
+                    if pairs:
+                        best = max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
+                        candidates.append(best)
+        except Exception:
+            continue
 
     add_log(state, "SCOUT", f"{len(candidates)} verschiedene DEX-Pools gescannt.")
     return candidates
