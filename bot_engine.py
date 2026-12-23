@@ -279,13 +279,13 @@ def run_trader_bot(state, approved_tokens):
         drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
         pos["pnl_pct"] = round(pnl, 2)
 
-        reason = None
-        if pnl >= cfg["take_profit_pct"]:
-            reason = f"Take-Profit (+{pnl:.1f}%)"
-        elif pnl <= cfg["stop_loss_pct"]:
-            reason = f"Stop-Loss ({pnl:.1f}%)"
-        elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
-            reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
+             reason = None
+     if pnl >= cfg["take_profit_pct"]:
+         reason = f"Take-Profit (+{pnl:.1f}%)"
+     elif pnl <= cfg["stop_loss_pct"]:
+         reason = f"Stop-Loss ({pnl:.1f}%)"
+     elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
+         reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
      else:
          try:
              t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
