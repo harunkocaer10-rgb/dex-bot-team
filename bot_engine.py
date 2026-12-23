@@ -287,8 +287,10 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Stop-Loss ({pnl:.1f}%)"
         elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
-        elif peak_pnl >= 9.0 and pnl <= 5.5:
-            reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
+        elif 9.0 <= peak_pnl < 12.0 and pnl <= 5.2:
+        reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
+
+
         else:
             try:
                 t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
