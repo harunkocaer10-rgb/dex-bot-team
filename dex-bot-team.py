@@ -25,7 +25,11 @@ cfg["min_price_change_1h"] = st.sidebar.slider("Min. 1h-Ausbruch (%)", 2.0, 50.0
 cfg["min_pool_age_hours"] = st.sidebar.number_input("Min. Pool-Alter (Stunden)", 1.0, 720.0, float(cfg["min_pool_age_hours"]), 1.0)
 
 st.sidebar.subheader("🛡️ Verkaufs- & Tages-Schutz")
-cfg["take_profit_pct"] = st.sidebar.slider("Take-Profit (+%) – 1000% = Open End", 5.0, 1000.0, float(cfg["take_profit_pct"]), 10.0)
+unlimited_tp = st.sidebar.checkbox("♾️ Unendlicher Take-Profit (nur Trailing-Stop)", value=float(cfg["take_profit_pct"]) >= 9000.0)
+if unlimited_tp:
+    cfg["take_profit_pct"] = 999999.0
+else:
+    cfg["take_profit_pct"] = st.sidebar.slider("Take-Profit (+%)", 10.0, 2000.0, min(float(cfg["take_profit_pct"]), 2000.0), 10.0)
 cfg["trailing_stop_pct"] = st.sidebar.slider("Trailing-Stop (-% vom Hoch)", 2.0, 30.0, float(cfg["trailing_stop_pct"]), 1.0)
 cfg["stop_loss_pct"] = st.sidebar.slider("Stop-Loss (-%)", -30.0, -2.0, float(cfg["stop_loss_pct"]), 1.0)
 cfg["max_daily_loss_pct"] = st.sidebar.slider("Max. Tagesverlust-Stopp (%)", 1.0, 15.0, float(cfg["max_daily_loss_pct"]), 0.5)
