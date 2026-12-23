@@ -286,8 +286,18 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Stop-Loss ({pnl:.1f}%)"
         elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
+     else:
+         try:
+             t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
+             mins_open = (datetime.now() - t_open).total_seconds() / 60.0
+             net_now = pos["amount_tokens"] * cur_price * 0.985
+             if 45.0 <= mins_open <= 300.0 and net_now >= pos["invested_usdt"] * 1.005:
+                 reason = f"Zeit-Stopp 45m (Netto +${net_now - pos['invested_usdt']:.2f})"
+         except Exception:
+             pass
 
-        if reason:
+
+   if reason:
             net = pos["amount_tokens"] * cur_price * 0.985
             profit = net - pos["invested_usdt"]
             state["balance_usdt"] = round(state["balance_usdt"] + net, 2)
