@@ -264,7 +264,6 @@ def run_trader_bot(state, approved_tokens):
                     best = pairs[0] if pair_addr else max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
                     p_val = float(best.get("priceUsd") or 0)
                     liq_now = float((best.get("liquidity") or {}).get("usd") or 0)
-                    # Anti-Glitch: Nur akzeptieren, wenn Liquidität >= $10.000 und kein >80% 45s-API-Sprung!
                     jump_ratio = (p_val / cur_price) if cur_price > 0 else 1.0
                     if p_val > 0 and liq_now >= 10000.0 and 0.3 <= jump_ratio <= 1.8:
                         cur_price = p_val
@@ -279,25 +278,24 @@ def run_trader_bot(state, approved_tokens):
         drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
         pos["pnl_pct"] = round(pnl, 2)
 
-             reason = None
-     if pnl >= cfg["take_profit_pct"]:
-         reason = f"Take-Profit (+{pnl:.1f}%)"
-     elif pnl <= cfg["stop_loss_pct"]:
-         reason = f"Stop-Loss ({pnl:.1f}%)"
-     elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
-         reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
-     else:
-         try:
-             t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
-             mins_open = (datetime.now() - t_open).total_seconds() / 60.0
-             net_now = pos["amount_tokens"] * cur_price * 0.985
-             if 45.0 <= mins_open <= 300.0 and net_now >= pos["invested_usdt"] * 1.005:
-                 reason = f"Zeit-Stopp 45m (Netto +${net_now - pos['invested_usdt']:.2f})"
-         except Exception:
-             pass
+        reason = None
+        if pnl >= cfg["take_profit_pct"]:
+            reason = f"Take-Profit (+{pnl:.1f}%)"
+        elif pnl <= cfg["stop_loss_pct"]:
+            reason = f"Stop-Loss ({pnl:.1f}%)"
+        elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
+            reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
+        else:
+            try:
+                t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
+                mins_open = (datetime.now() - t_open).total_seconds() / 60.0
+                net_now = pos["amount_tokens"] * cur_price * 0.985
+                if 45.0 <= mins_open <= 300.0 and net_now >= pos["invested_usdt"] * 1.005:
+                    reason = f"Zeit-Stopp 45m (Netto +${net_now - pos['invested_usdt']:.2f})"
+            except Exception:
+                pass
 
-
-   if reason:
+        if reason:
             net = pos["amount_tokens"] * cur_price * 0.985
             profit = net - pos["invested_usdt"]
             state["balance_usdt"] = round(state["balance_usdt"] + net, 2)
