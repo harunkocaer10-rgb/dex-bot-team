@@ -250,6 +250,7 @@ def run_trader_bot(state, approved_tokens):
     cfg = state["settings"]
     dex_api = "https://api.dexscreener" + ".com"
     remaining = []
+    fee_factor = 0.975  # 2.5% realistische DEX-Gebuehr + Ausbruchs-Slippage pro Seite
 
     for pos in state["positions"]:
         addr = pos["token_address"]
@@ -257,7 +258,7 @@ def run_trader_bot(state, approved_tokens):
         cur_price = pos["current_price"]
         try:
             url = f"{dex_api}/latest/dex/pairs/{pos['chain']}/{pair_addr}" if pair_addr else f"{dex_api}/latest/dex/tokens/{addr}"
-            r = requests.get(url, timeout=10)
+            r = requests.get(url, timeout=8)
             if r.status_code == 200:
                 pairs = r.json().get("pairs") or []
                 if pairs:
@@ -275,6 +276,7 @@ def run_trader_bot(state, approved_tokens):
             pos["highest_price"] = cur_price
 
         pnl = ((cur_price - pos["entry_price"]) / pos["entry_price"]) * 100
+        peak_pnl = ((pos["highest_price"] - pos["entry_price"]) / pos["entry_price"]) * 100
         drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
         pos["pnl_pct"] = round(pnl, 2)
 
@@ -285,18 +287,20 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Stop-Loss ({pnl:.1f}%)"
         elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
+        elif peak_pnl >= 9.0 and pnl <= 5.5:
+            reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
         else:
             try:
                 t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
                 mins_open = (datetime.now() - t_open).total_seconds() / 60.0
-                net_now = pos["amount_tokens"] * cur_price * 0.985
+                net_now = pos["amount_tokens"] * cur_price * fee_factor
                 if 45.0 <= mins_open <= 300.0 and net_now >= pos["invested_usdt"] * 1.005:
                     reason = f"Zeit-Stopp 45m (Netto +${net_now - pos['invested_usdt']:.2f})"
             except Exception:
                 pass
 
         if reason:
-            net = pos["amount_tokens"] * cur_price * 0.985
+            net = pos["amount_tokens"] * cur_price * fee_factor
             profit = net - pos["invested_usdt"]
             state["balance_usdt"] = round(state["balance_usdt"] + net, 2)
             state["trade_history"].append({
@@ -324,7 +328,7 @@ def run_trader_bot(state, approved_tokens):
         size = cfg["trade_size_usdt"]
         if state["balance_usdt"] < size or len(state["positions"]) >= cfg["max_open_positions"]:
             break
-        tokens = (size * 0.985) / tok["price_usd"]
+        tokens = (size * fee_factor) / tok["price_usd"]
         state["balance_usdt"] = round(state["balance_usdt"] - size, 2)
         state["positions"].append({
             "symbol": tok["symbol"],
@@ -337,11 +341,18 @@ def run_trader_bot(state, approved_tokens):
             "highest_price": tok["price_usd"],
             "amount_tokens": tokens,
             "invested_usdt": size,
-            "pnl_pct": -1.5,
+            "pnl_pct": -2.5,
             "opened_at": datetime.now().strftime("%H:%M:%S"),
             "dex_url": tok["dex_url"],
         })
         add_log(state, "TRADER", f"GEKAUFT {tok['symbol']} ({tok['chain']}) für ${size:.2f}")
+
+def run_fast_monitor():
+    state = load_state()
+    if state["positions"]:
+        run_trader_bot(state, [])
+        save_state(state)
+    return state
 
 def run_full_cycle():
     state = load_state()
