@@ -156,12 +156,15 @@ def run_guardian_bot(state, candidates):
     now_ms = time.time() * 1000
     stats = {"liq_vol": 0, "c1h": 0, "m5": 0, "buys": 0, "spam": 0, "cool": 0}
 
-    recent_symbols = set()
-    for h in state["trade_history"][-25:]:
+    # Intelligenter Cooldown: 24h Sperre nach Verlust-Trade, 4h Sperre nach Gewinn-Trade!
+    blocked_symbols = set()
+    for h in state["trade_history"][-60:]:
         try:
             t_closed = datetime.strptime(h["time"], "%Y-%m-%d %H:%M")
-            if (datetime.now() - t_closed).total_seconds() < 4 * 3600:
-                recent_symbols.add(h["symbol"])
+            age_sec = (datetime.now() - t_closed).total_seconds()
+            cooldown_sec = 24 * 3600 if float(h.get("profit_usd") or 0) < 0 else 4 * 3600
+            if age_sec < cooldown_sec:
+                blocked_symbols.add(h["symbol"])
         except Exception:
             pass
 
@@ -174,7 +177,7 @@ def run_guardian_bot(state, candidates):
         chain = (pair.get("chainId") or "").lower()
         if not addr or addr in open_addrs:
             continue
-        if symbol in recent_symbols:
+        if symbol in blocked_symbols:
             stats["cool"] += 1
             continue
 
@@ -190,6 +193,7 @@ def run_guardian_bot(state, candidates):
         pc = pair.get("priceChange") or {}
         c5m = float(pc.get("m5") or 0)
         c1h = float(pc.get("h1") or 0)
+        c6h = float(pc.get("h6") or 0)
         c24h = float(pc.get("h24") or 0)
 
         tx5 = (pair.get("txns") or {}).get("m5") or {}
@@ -204,25 +208,25 @@ def run_guardian_bot(state, candidates):
             stats["liq_vol"] += 1
             continue
 
-        # 1. ANTI-VOLUME-BOT: 1-Cent-Spam-Bots herausfiltern (Durchschnitts-Order >= $25)
+        # 1. ANTI-VOLUME-BOT: 1-Cent-Spam-Bots herausfiltern (Durchschnitts-Order >= $30)
         avg_order_5m = (vol_m5 / total_tx5) if total_tx5 > 0 else 0
         avg_order_1h = (vol_1h / total_tx1) if total_tx1 > 0 else 0
-        if avg_order_5m < 25.0 or avg_order_1h < 20.0:
+        if avg_order_5m < 30.0 or avg_order_1h < 25.0:
             stats["spam"] += 1
             continue
 
-        # 2. NICHT am Top kaufen: 1h darf maximal +12% gelaufen sein
-        if c1h < -8.0 or c1h > 12.0 or c24h < -20.0 or c24h > 180.0:
+        # 2. NUR ECHTE AUFWÄRTSTRENDS: 1h (+1.5% bis +15%), 6h (>0%) und 24h (+5% bis +150%) müssen grün sein!
+        if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
             stats["c1h"] += 1
             continue
 
-        # 3. FRÜHER 5-Minuten-Impuls: Gerade erst anlaufende Bewegung (+2.5% bis +10% in 5m)
-        if c5m < 2.5 or c5m > 10.0 or vol_m5 < 2500.0:
+        # 3. STARKER 5-Minuten-Impuls (+3.5% bis +11% in 5m bei mindestens $3.500 5m-Volumen)
+        if c5m < 3.5 or c5m > 11.0 or vol_m5 < 3500.0:
             stats["m5"] += 1
             continue
 
-        # 4. Echter 5m-Käuferdruck (mindestens 30% mehr Käufe als Verkäufe in 5m)
-        if buys5 < 5 or buys5 <= sells5 * 1.3:
+        # 4. Echter 5m-Käuferdruck (mindestens 60% mehr Käufe als Verkäufe in 5m)
+        if buys5 < 6 or buys5 <= sells5 * 1.6:
             stats["buys"] += 1
             continue
 
@@ -231,7 +235,7 @@ def run_guardian_bot(state, candidates):
             add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
             continue
 
-        add_log(state, "GUARDIAN", f"FRÜH-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | Ø-Order ${avg_order_5m:.0f} | Liq ${liq:,.0f}")
+        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | 24h {c24h:+.1f}% | Liq ${liq:,.0f}")
         approved.append({
             "symbol": symbol,
             "name": base.get("name") or symbol,
@@ -241,9 +245,9 @@ def run_guardian_bot(state, candidates):
             "price_usd": price,
             "dex_url": pair.get("url") or "",
         })
-        recent_symbols.add(symbol)
+        blocked_symbols.add(symbol)
 
-    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | 1h-Limit: {stats['c1h']} | <Liq/Vol: {stats['liq_vol']}")
+    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | Trend-Filter: {stats['c1h']} | Cooldown: {stats['cool']}")
     return approved
 
 def run_trader_bot(state, approved_tokens):
