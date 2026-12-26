@@ -286,7 +286,7 @@ def run_guardian_bot(state, candidates):
             add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
             continue
 
-        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | 24h {c24h:+.1f}% | Liq ${liq:,.0f}")
+        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | {chart_msg} | Liq ${liq:,.0f}")
         approved.append({
             "symbol": symbol,
             "name": base.get("name") or symbol,
@@ -298,7 +298,7 @@ def run_guardian_bot(state, candidates):
         })
         blocked_symbols.add(symbol)
 
-    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | Trend-Filter: {stats['c1h']} | Cooldown: {stats['cool']}")
+    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | Trend/Chart: {stats['c1h']} | Cooldown: {stats['cool']}")
     return approved
 
 def run_trader_bot(state, approved_tokens):
