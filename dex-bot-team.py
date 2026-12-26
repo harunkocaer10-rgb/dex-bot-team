@@ -4,19 +4,29 @@ import pandas as pd
 from bot_engine import load_state, save_state, run_full_cycle, get_today_pnl, DEFAULT_STATE
 
 st.set_page_config(page_title="DEX Multi-Bot Command Center", layout="wide")
-st.markdown(
+import streamlit.components.v1 as components
+
+components.html(
     """
-    <style>
-    html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
-        height: auto !important;
-        min-height: 100vh !important;
-        overflow-y: visible !important;
-        overscroll-behavior-y: auto !important;
-        -webkit-overflow-scrolling: touch !important;
-    }
-    </style>
+    <script>
+    const doc = window.parent.document;
+    let startY = 0;
+    doc.addEventListener('touchstart', (e) => {
+        if (window.parent.scrollY <= 5) {
+            startY = e.touches[0].clientY;
+        } else {
+            startY = 0;
+        }
+    }, {passive: true});
+    doc.addEventListener('touchend', (e) => {
+        if (startY > 0 && (e.changedTouches[0].clientY - startY) > 90) {
+            window.parent.location.reload();
+        }
+        startY = 0;
+    }, {passive: true});
+    </script>
     """,
-    unsafe_allow_html=True,
+    height=0,
 )
 st.title("🛡️ DEX Multi-Bot Command Center (Kapitalerhalt v2.0)")
 st.caption("Scout (Momentum) -> Guardian (24h-Mindestalter, GoPlus Security & Liquidität) -> Trader (Trailing-Stop & Tages-Verluststopp)")
