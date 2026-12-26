@@ -289,7 +289,7 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Take-Profit (+{pnl:.1f}%)"
         elif pnl <= cfg["stop_loss_pct"]:
             reason = f"Stop-Loss ({pnl:.1f}%)"
-        elif pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
+        elif peak_pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
         elif 9.0 <= peak_pnl < 12.0 and pnl <= 5.2:
             reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
