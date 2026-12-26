@@ -289,17 +289,15 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Take-Profit (+{pnl:.1f}%)"
         elif pnl <= cfg["stop_loss_pct"]:
             reason = f"Stop-Loss ({pnl:.1f}%)"
-        elif peak_pnl >= 12.0 and drop >= cfg["trailing_stop_pct"]:
-            reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch)"
-        elif 9.0 <= peak_pnl < 12.0 and pnl <= 5.2:
-            reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
+        elif peak_pnl >= 9.0 and drop >= cfg["trailing_stop_pct"]:
+            reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch +{peak_pnl:.1f}%)"
         else:
             try:
                 t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
                 mins_open = (datetime.now() - t_open).total_seconds() / 60.0
                 net_now = pos["amount_tokens"] * cur_price * fee_factor
-                if 45.0 <= mins_open <= 300.0 and net_now >= pos["invested_usdt"] * 1.005:
-                    reason = f"Zeit-Stopp 45m (Netto +${net_now - pos['invested_usdt']:.2f})"
+                if 120.0 <= mins_open <= 360.0 and net_now >= pos["invested_usdt"] * 1.005:
+                    reason = f"Zeit-Stopp 2h (Netto +${net_now - pos['invested_usdt']:.2f})"
             except Exception:
                 pass
 
