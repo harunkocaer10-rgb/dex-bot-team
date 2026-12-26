@@ -149,6 +149,57 @@ def check_goplus_security(chain, token_address):
     except Exception:
         return True, "Security-API Timeout"
 
+def analyze_chart_fib_rsi(chain, pair_address):
+    gecko_map = {"solana": "solana", "base": "base", "ethereum": "eth", "bsc": "bsc", "arbitrum": "arbitrum"}
+    net = gecko_map.get(chain)
+    if not net or not pair_address:
+        return True, "Keine Chart-Daten"
+    try:
+        g_base = "https://api.geckoterminal" + ".com/api/v2/networks"
+        url = f"{g_base}/{net}/pools/{pair_address}/ohlcv/hour?limit=168"
+        r = requests.get(url, headers={"Accept": "application/json"}, timeout=8)
+        if r.status_code != 200:
+            return True, "Chart-API Limit"
+        ohlcv = (((r.json().get("data") or {}).get("attributes") or {}).get("ohlcv_list")) or []
+        if len(ohlcv) < 20:
+            return True, "Zu jung fuer Chart-Historie"
+
+        candles = list(reversed(ohlcv))
+        highs = [float(c[2]) for c in candles]
+        lows = [float(c[3]) for c in candles]
+        closes = [float(c[4]) for c in candles]
+
+        swing_high = max(highs)
+        swing_low = min(lows)
+        cur_close = closes[-1]
+
+        if swing_high > swing_low:
+            fib_pos = (cur_close - swing_low) / (swing_high - swing_low)
+            if fib_pos > 0.78:
+                return False, f"Zu nah am 7d-Top (Fib {fib_pos:.2f})"
+            if fib_pos < 0.15:
+                return False, f"Noch ohne Bodenbildung (Fib {fib_pos:.2f})"
+        else:
+            fib_pos = 0.5
+
+        gains, losses = [], []
+        for i in range(len(closes) - 14, len(closes)):
+            diff = closes[i] - closes[i - 1]
+            gains.append(max(diff, 0.0))
+            losses.append(max(-diff, 0.0))
+        avg_gain = sum(gains) / 14.0
+        avg_loss = sum(losses) / 14.0
+        rsi = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + (avg_gain / avg_loss)))
+
+        if rsi > 68.0:
+            return False, f"Chart ueberkauft (RSI {rsi:.0f})"
+        if rsi < 32.0:
+            return False, f"Chart im Abwaertssog (RSI {rsi:.0f})"
+
+        return True, f"Fib {fib_pos:.2f} | RSI {rsi:.0f}"
+    except Exception:
+        return True, "Chart-Check uebersprungen"
+
 def run_guardian_bot(state, candidates):
     cfg = state["settings"]
     open_addrs = {pos["token_address"] for pos in state["positions"]}
@@ -156,7 +207,6 @@ def run_guardian_bot(state, candidates):
     now_ms = time.time() * 1000
     stats = {"liq_vol": 0, "c1h": 0, "m5": 0, "buys": 0, "spam": 0, "cool": 0}
 
-    # Intelligenter Cooldown: 24h Sperre nach Verlust-Trade, 4h Sperre nach Gewinn-Trade!
     blocked_symbols = set()
     for h in state["trade_history"][-60:]:
         try:
@@ -208,26 +258,27 @@ def run_guardian_bot(state, candidates):
             stats["liq_vol"] += 1
             continue
 
-        # 1. ANTI-VOLUME-BOT: 1-Cent-Spam-Bots herausfiltern (Durchschnitts-Order >= $30)
         avg_order_5m = (vol_m5 / total_tx5) if total_tx5 > 0 else 0
         avg_order_1h = (vol_1h / total_tx1) if total_tx1 > 0 else 0
         if avg_order_5m < 30.0 or avg_order_1h < 25.0:
             stats["spam"] += 1
             continue
 
-        # 2. NUR ECHTE AUFWÄRTSTRENDS: 1h (+1.5% bis +15%), 6h (>0%) und 24h (+5% bis +150%) müssen grün sein!
         if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
             stats["c1h"] += 1
             continue
 
-        # 3. STARKER 5-Minuten-Impuls (+3.5% bis +11% in 5m bei mindestens $3.500 5m-Volumen)
         if c5m < 3.5 or c5m > 11.0 or vol_m5 < 3500.0:
             stats["m5"] += 1
             continue
 
-        # 4. Echter 5m-Käuferdruck (mindestens 60% mehr Käufe als Verkäufe in 5m)
         if buys5 < 6 or buys5 <= sells5 * 1.6:
             stats["buys"] += 1
+            continue
+
+        chart_ok, chart_msg = analyze_chart_fib_rsi(chain, pair.get("pairAddress") or "")
+        if not chart_ok:
+            stats["c1h"] += 1
             continue
 
         safe, msg = check_goplus_security(chain, addr)
