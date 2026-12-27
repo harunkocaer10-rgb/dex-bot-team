@@ -212,7 +212,7 @@ def run_guardian_bot(state, candidates):
         try:
             t_closed = datetime.strptime(h["time"], "%Y-%m-%d %H:%M")
             age_sec = (datetime.now() - t_closed).total_seconds()
-            cooldown_sec = 24 * 3600 if float(h.get("profit_usd") or 0) < 0 else 4 * 3600
+            cooldown_sec = 24 * 3600 if float(h.get("profit_usd") or 0) < -4.0 else 2 * 3600
             if age_sec < cooldown_sec:
                 blocked_symbols.add(h["symbol"])
         except Exception:
@@ -243,7 +243,6 @@ def run_guardian_bot(state, candidates):
         pc = pair.get("priceChange") or {}
         c5m = float(pc.get("m5") or 0)
         c1h = float(pc.get("h1") or 0)
-        c6h = float(pc.get("h6") or 0)
         c24h = float(pc.get("h24") or 0)
 
         tx5 = (pair.get("txns") or {}).get("m5") or {}
@@ -258,22 +257,25 @@ def run_guardian_bot(state, candidates):
             stats["liq_vol"] += 1
             continue
 
+        # 1. Anti-Volume-Bot (blockiert 1-Cent-Spam unter $18 Durchschnitts-Order)
         avg_order_5m = (vol_m5 / total_tx5) if total_tx5 > 0 else 0
         avg_order_1h = (vol_1h / total_tx1) if total_tx1 > 0 else 0
-        if avg_order_5m < 30.0 or avg_order_1h < 25.0:
+        if avg_order_5m < 18.0 or avg_order_1h < 18.0:
             stats["spam"] += 1
             continue
 
-        if c1h < -3.0 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
-         stats["c1h"] += 1
-         continue
+        # 2. Aufwaertstrend auf 24h (+3% bis +180%) + gesunder 1h-Bereich (-4% bis +16%)
+        if c1h < -4.0 or c1h > 16.0 or c24h < 3.0 or c24h > 180.0:
+            stats["c1h"] += 1
+            continue
 
-        if c5m < 2.2 or c5m > 11.0 or vol_m5 < 2000.0:
-         stats["m5"] += 1
-         continue
+        # 3. Frischer 5m-Startschuss (+1.8% bis +12% bei mind. $1.500 5m-Volumen)
+        if c5m < 1.8 or c5m > 12.0 or vol_m5 < 1500.0:
+            stats["m5"] += 1
+            continue
 
-
-        if buys5 < 6 or buys5 <= sells5 * 1.6:
+        # 4. Solider Kaeufer-Ueberhang (+30% mehr Kaeufe als Verkaeufe in 5m)
+        if buys5 < 4 or buys5 <= sells5 * 1.3:
             stats["buys"] += 1
             continue
 
@@ -336,12 +338,35 @@ def run_trader_bot(state, approved_tokens):
         drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
         pos["pnl_pct"] = round(pnl, 2)
 
+        # 1. TEILVERKAUF: 50% bei +16% sicher einbuchen
+        if pnl >= 16.0 and not pos.get("partial_sold"):
+            half_tokens = pos["amount_tokens"] * 0.5
+            half_invested = pos["invested_usdt"] * 0.5
+            net_half = half_tokens * cur_price * fee_factor
+            profit_half = net_half - half_invested
+            state["balance_usdt"] = round(state["balance_usdt"] + net_half, 2)
+            pos["amount_tokens"] = pos["amount_tokens"] - half_tokens
+            pos["invested_usdt"] = round(pos["invested_usdt"] - half_invested, 2)
+            pos["partial_sold"] = True
+            state["trade_history"].append({
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "symbol": pos["symbol"],
+                "chain": pos["chain"],
+                "invested": round(half_invested, 2),
+                "returned": round(net_half, 2),
+                "profit_usd": round(profit_half, 2),
+                "pnl_pct": round(pnl, 2),
+                "reason": f"Teilverkauf 50% (+{pnl:.1f}%)",
+            })
+            add_log(state, "TRADER", f"TEILVERKAUF 50% {pos['symbol']}: +{pnl:.1f}% | +${profit_half:.2f} gesichert")
+
+        # 2. VOLLVERKAUF für Gesamt- oder Restposition
         reason = None
         if pnl >= cfg["take_profit_pct"]:
             reason = f"Take-Profit (+{pnl:.1f}%)"
         elif pnl <= cfg["stop_loss_pct"]:
             reason = f"Stop-Loss ({pnl:.1f}%)"
-        elif peak_pnl >= 9.0 and drop >= cfg["trailing_stop_pct"]:
+        elif peak_pnl >= 14.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch +{peak_pnl:.1f}%)"
         else:
             try:
@@ -404,8 +429,8 @@ def run_trader_bot(state, approved_tokens):
 def run_fast_monitor():
     state = load_state()
     if state["positions"]:
-        run_trader_bot(state, [])
-        save_state(state)
+    run_trader_bot(state, [])
+    save_state(state)
     return state
 
 def run_full_cycle():
