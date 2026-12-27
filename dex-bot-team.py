@@ -51,7 +51,6 @@ components.html(
     height=0,
 )
 
-)
 st.title("🛡️ DEX Multi-Bot Command Center (Kapitalerhalt v2.0)")
 st.caption("Scout (Momentum) -> Guardian (24h-Mindestalter, GoPlus Security & Liquidität) -> Trader (Trailing-Stop & Tages-Verluststopp)")
 
