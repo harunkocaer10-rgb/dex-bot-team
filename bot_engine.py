@@ -264,13 +264,14 @@ def run_guardian_bot(state, candidates):
             stats["spam"] += 1
             continue
 
-        if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
-            stats["c1h"] += 1
-            continue
+        if c1h < -3.0 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
+         stats["c1h"] += 1
+         continue
 
-        if c5m < 3.5 or c5m > 11.0 or vol_m5 < 3500.0:
-            stats["m5"] += 1
-            continue
+        if c5m < 2.2 or c5m > 11.0 or vol_m5 < 2000.0:
+         stats["m5"] += 1
+         continue
+
 
         if buys5 < 6 or buys5 <= sells5 * 1.6:
             stats["buys"] += 1
