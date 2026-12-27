@@ -6,20 +6,42 @@ from bot_engine import load_state, save_state, run_full_cycle, get_today_pnl, DE
 st.set_page_config(page_title="DEX Multi-Bot Command Center", layout="wide")
 import streamlit.components.v1 as components
 
+import streamlit.components.v1 as components
+
 components.html(
     """
     <script>
     const doc = window.parent.document;
     let startY = 0;
+
+    function isAtVeryTop() {
+        if (window.parent.scrollY > 0 || doc.documentElement.scrollTop > 0 || doc.body.scrollTop > 0) {
+            return false;
+        }
+        const containers = doc.querySelectorAll('[data-testid="stAppViewContainer"], [data-testid="stMain"], section.main');
+        for (const el of containers) {
+            if (el.scrollTop > 0) return false;
+        }
+        return true;
+    }
+
     doc.addEventListener('touchstart', (e) => {
-        if (window.parent.scrollY <= 5) {
-            startY = e.touches[0].clientY;
+        const y = e.touches[0].clientY;
+        if (isAtVeryTop() && y < 220) {
+            startY = y;
         } else {
             startY = 0;
         }
     }, {passive: true});
+
+    doc.addEventListener('touchmove', (e) => {
+        if (!isAtVeryTop()) {
+            startY = 0;
+        }
+    }, {passive: true});
+
     doc.addEventListener('touchend', (e) => {
-        if (startY > 0 && (e.changedTouches[0].clientY - startY) > 90) {
+        if (startY > 0 && isAtVeryTop() && (e.changedTouches[0].clientY - startY) > 120) {
             window.parent.location.reload();
         }
         startY = 0;
@@ -27,6 +49,8 @@ components.html(
     </script>
     """,
     height=0,
+)
+
 )
 st.title("🛡️ DEX Multi-Bot Command Center (Kapitalerhalt v2.0)")
 st.caption("Scout (Momentum) -> Guardian (24h-Mindestalter, GoPlus Security & Liquidität) -> Trader (Trailing-Stop & Tages-Verluststopp)")
