@@ -279,17 +279,12 @@ def run_guardian_bot(state, candidates):
             stats["buys"] += 1
             continue
 
-        chart_ok, chart_msg = analyze_chart_fib_rsi(chain, pair.get("pairAddress") or "")
-        if not chart_ok:
-            stats["c1h"] += 1
-            continue
-
         safe, msg = check_goplus_security(chain, addr)
         if not safe:
             add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
             continue
 
-        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | {chart_msg} | Liq ${liq:,.0f}")
+        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | Liq ${liq:,.0f}")
         approved.append({
             "symbol": symbol,
             "name": base.get("name") or symbol,
