@@ -429,8 +429,8 @@ def run_trader_bot(state, approved_tokens):
 def run_fast_monitor():
     state = load_state()
     if state["positions"]:
-    run_trader_bot(state, [])
-    save_state(state)
+        run_trader_bot(state, [])
+        save_state(state)
     return state
 
 def run_full_cycle():
