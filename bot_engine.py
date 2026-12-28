@@ -212,7 +212,7 @@ def run_guardian_bot(state, candidates):
         try:
             t_closed = datetime.strptime(h["time"], "%Y-%m-%d %H:%M")
             age_sec = (datetime.now() - t_closed).total_seconds()
-            cooldown_sec = 24 * 3600 if float(h.get("profit_usd") or 0) < -4.0 else 2 * 3600
+            cooldown_sec = 24 * 3600 if float(h.get("profit_usd") or 0) < 0 else 4 * 3600
             if age_sec < cooldown_sec:
                 blocked_symbols.add(h["symbol"])
         except Exception:
@@ -238,11 +238,13 @@ def run_guardian_bot(state, candidates):
                 continue
 
         liq = float((pair.get("liquidity") or {}).get("usd") or 0)
+        fdv = float(pair.get("fdv") or 0)
         vol_1h = float((pair.get("volume") or {}).get("h1") or 0)
         vol_m5 = float((pair.get("volume") or {}).get("m5") or 0)
         pc = pair.get("priceChange") or {}
         c5m = float(pc.get("m5") or 0)
         c1h = float(pc.get("h1") or 0)
+        c6h = float(pc.get("h6") or 0)
         c24h = float(pc.get("h24") or 0)
 
         tx5 = (pair.get("txns") or {}).get("m5") or {}
@@ -253,29 +255,33 @@ def run_guardian_bot(state, candidates):
         total_tx1 = int(tx1.get("buys") or 0) + int(tx1.get("sells") or 0)
         price = float(pair.get("priceUsd") or 0)
 
+        # 1. Liquiditaet, Volumen & gesunde Pool-Tiefe (mind. 2.5% der Market Cap)
         if price <= 0 or liq < cfg["min_liquidity_usd"] or vol_1h < cfg["min_volume_1h_usd"]:
             stats["liq_vol"] += 1
             continue
+        if fdv > 0 and liq < (fdv * 0.025):
+            stats["liq_vol"] += 1
+            continue
 
-        # 1. Anti-Volume-Bot (blockiert 1-Cent-Spam unter $18 Durchschnitts-Order)
+        # 2. Anti-Volume-Bot (Durchschnitts-Order >= $30 in 5m, >= $25 in 1h)
         avg_order_5m = (vol_m5 / total_tx5) if total_tx5 > 0 else 0
         avg_order_1h = (vol_1h / total_tx1) if total_tx1 > 0 else 0
-        if avg_order_5m < 18.0 or avg_order_1h < 18.0:
+        if avg_order_5m < 30.0 or avg_order_1h < 25.0:
             stats["spam"] += 1
             continue
 
-        # 2. Aufwaertstrend auf 24h (+3% bis +180%) + gesunder 1h-Bereich (-4% bis +16%)
-        if c1h < -4.0 or c1h > 16.0 or c24h < 3.0 or c24h > 180.0:
+        # 3. Strenger Aufwaertstrend auf 1h, 6h und 24h gleichzeitig (6-aus-7 Gewinner-Filter!)
+        if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
             stats["c1h"] += 1
             continue
 
-        # 3. Frischer 5m-Startschuss (+1.8% bis +12% bei mind. $1.500 5m-Volumen)
-        if c5m < 1.8 or c5m > 12.0 or vol_m5 < 1500.0:
+        # 4. Starker 5m-Ausbruch (+3.5% bis +11% bei mind. $3.500 5m-Volumen)
+        if c5m < 3.5 or c5m > 11.0 or vol_m5 < 3500.0:
             stats["m5"] += 1
             continue
 
-        # 4. Solider Kaeufer-Ueberhang (+30% mehr Kaeufe als Verkaeufe in 5m)
-        if buys5 < 4 or buys5 <= sells5 * 1.3:
+        # 5. Deutlicher Kaeuferdruck (+60% mehr Kaeufe als Verkaeufe in 5m)
+        if buys5 < 6 or buys5 <= sells5 * 1.6:
             stats["buys"] += 1
             continue
 
@@ -284,7 +290,7 @@ def run_guardian_bot(state, candidates):
             add_log(state, "GUARDIAN", f"BLOCKIERT {symbol}: {msg}")
             continue
 
-        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | Liq ${liq:,.0f}")
+        add_log(state, "GUARDIAN", f"TREND-EINSTIEG {symbol} ({chain}): 5m {c5m:+.1f}% | 1h {c1h:+.1f}% | 24h {c24h:+.1f}% | Liq ${liq:,.0f}")
         approved.append({
             "symbol": symbol,
             "name": base.get("name") or symbol,
@@ -296,7 +302,7 @@ def run_guardian_bot(state, candidates):
         })
         blocked_symbols.add(symbol)
 
-    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | Trend/Chart: {stats['c1h']} | Cooldown: {stats['cool']}")
+    add_log(state, "GUARDIAN", f"Report: {len(approved)} OK | Bot-Spam: {stats['spam']} | <5m: {stats['m5']} | Trend-Filter: {stats['c1h']} | Cooldown: {stats['cool']}")
     return approved
 
 def run_trader_bot(state, approved_tokens):
@@ -355,7 +361,7 @@ def run_trader_bot(state, approved_tokens):
             })
             add_log(state, "TRADER", f"TEILVERKAUF 50% {pos['symbol']}: +{pnl:.1f}% | +${profit_half:.2f} gesichert")
 
-        # 2. VOLLVERKAUF für Gesamt- oder Restposition
+        # 2. VOLLVERKAUF mit 3-stufigem Gewinn-Schutz
         reason = None
         if pnl >= cfg["take_profit_pct"]:
             reason = f"Take-Profit (+{pnl:.1f}%)"
@@ -363,13 +369,15 @@ def run_trader_bot(state, approved_tokens):
             reason = f"Stop-Loss ({pnl:.1f}%)"
         elif peak_pnl >= 14.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch +{peak_pnl:.1f}%)"
+        elif 9.5 <= peak_pnl < 14.0 and pnl <= 5.5:
+            reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
         else:
             try:
                 t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
                 mins_open = (datetime.now() - t_open).total_seconds() / 60.0
                 net_now = pos["amount_tokens"] * cur_price * fee_factor
-                if 120.0 <= mins_open <= 360.0 and net_now >= pos["invested_usdt"] * 1.005:
-                    reason = f"Zeit-Stopp 2h (Netto +${net_now - pos['invested_usdt']:.2f})"
+                if 90.0 <= mins_open <= 360.0 and net_now >= pos["invested_usdt"] * 1.005:
+                    reason = f"Zeit-Stopp 90m (Netto +${net_now - pos['invested_usdt']:.2f})"
             except Exception:
                 pass
 
@@ -435,3 +443,4 @@ def run_full_cycle():
     run_trader_bot(state, approved)
     save_state(state)
     return state
+
