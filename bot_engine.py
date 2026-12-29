@@ -270,8 +270,8 @@ def run_guardian_bot(state, candidates):
             stats["spam"] += 1
             continue
 
-        # 3. Strenger Aufwaertstrend auf 1h, 6h und 24h gleichzeitig (6-aus-7 Gewinner-Filter!)
-        if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
+        # 3. Frueher Ausbruch aus ruhiger Basis (1h frisch gruen +1.5%..+11%, 6h max +18%, 24h max +35% -> nie oben am Top!)
+        if c1h < 1.5 or c1h > 11.0 or c6h < -6.0 or c6h > 18.0 or c24h < -10.0 or c24h > 35.0:
             stats["c1h"] += 1
             continue
 
