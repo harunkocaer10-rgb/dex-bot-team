@@ -4,6 +4,22 @@ import time
 from datetime import datetime
 import requests
 
+TELEGRAM_TOKEN = "9186955980:AAEIr76AI9463-zPCzbYX84Dzhi8HlweCKc"
+TELEGRAM_CHAT_ID = "6492540778"
+
+def send_telegram(msg):
+    if not TELEGRAM_TOKEN or "DEIN_BOT" in TELEGRAM_TOKEN:
+        return
+    try:
+        tg_base = "https://api.telegram" + ".org/bot"
+        requests.post(
+            f"{tg_base}{TELEGRAM_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "HTML"},
+            timeout=5,
+        )
+    except Exception:
+        pass
+
 STATE_FILE = "bot_state.json"
 
 DEFAULT_STATE = {
@@ -360,6 +376,8 @@ def run_trader_bot(state, approved_tokens):
                 "reason": f"Teilverkauf 50% (+{pnl:.1f}%)",
             })
             add_log(state, "TRADER", f"TEILVERKAUF 50% {pos['symbol']}: +{pnl:.1f}% | +${profit_half:.2f} gesichert")
+            send_telegram(f"💰 <b>TEILVERKAUF 50%</b>\nCoin: <b>{pos['symbol']}</b> ({pos['chain']})\nPlus: <b>+{pnl:.1f}%</b> (+${profit_half:.2f})")
+
 
         # 2. VOLLVERKAUF mit 3-stufigem Gewinn-Schutz
         reason = None
@@ -396,6 +414,9 @@ def run_trader_bot(state, approved_tokens):
                 "reason": reason,
             })
             add_log(state, "TRADER", f"VERKAUFT {pos['symbol']}: {reason} | ${profit:+.2f}")
+            emoji = "🟢" if profit >= 0 else "🔴"
+            send_telegram(f"{emoji} <b>VERKAUFT: {pos['symbol']}</b> ({pos['chain']})\nGrund: {reason}\nErgebnis: <b>${profit:+.2f}</b> | Kontostand: ${state['balance_usdt']:.2f}")
+
         else:
             remaining.append(pos)
 
@@ -428,6 +449,8 @@ def run_trader_bot(state, approved_tokens):
             "dex_url": tok["dex_url"],
         })
         add_log(state, "TRADER", f"GEKAUFT {tok['symbol']} ({tok['chain']}) für ${size:.2f}")
+        send_telegram(f"🚀 <b>NEUER KAUF: {tok['symbol']}</b> ({tok['chain']})\nEinsatz: ${size:.2f} | Preis: ${tok['price_usd']:.6f}\n{tok['dex_url']}")
+
 
 def run_fast_monitor():
     state = load_state()
