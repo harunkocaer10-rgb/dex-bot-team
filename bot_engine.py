@@ -286,20 +286,21 @@ def run_guardian_bot(state, candidates):
             stats["spam"] += 1
             continue
 
-        # 3. Frueher Ausbruch aus ruhiger Basis (1h frisch gruen +1.5%..+11%, 6h max +18%, 24h max +35% -> nie oben am Top!)
-        if c1h < 1.5 or c1h > 11.0 or c6h < -6.0 or c6h > 18.0 or c24h < -10.0 or c24h > 35.0:
+        # 3. Strenger Aufwaertstrend auf 1h, 6h und 24h gleichzeitig (unser Gewinner-Filter!)
+        if c1h < 1.5 or c1h > 15.0 or c6h <= 0.0 or c24h < 5.0 or c24h > 150.0:
             stats["c1h"] += 1
             continue
 
-             # 4. Boden-Ausbruch in 5m (+2.2% bis +11% bei mind. $1.800 5m-Volumen)
-        if c5m < 2.2 or c5m > 11.0 or vol_m5 < 1800.0:
-         stats["m5"] += 1
-         continue
+        # 4. Starker 5m-Ausbruch (+3.5% bis +11% bei mind. $3.500 5m-Volumen)
+        if c5m < 3.5 or c5m > 11.0 or vol_m5 < 3500.0:
+            stats["m5"] += 1
+            continue
 
-        # 5. Solider Kaeuferdruck (+35% mehr Kaeufe als Verkaeufe in 5m)
-        if buys5 < 5 or buys5 <= sells5 * 1.35:
-         stats["buys"] += 1
-         continue
+        # 5. Deutlicher Kaeuferdruck (+60% mehr Kaeufe als Verkaeufe in 5m)
+        if buys5 < 6 or buys5 <= sells5 * 1.6:
+            stats["buys"] += 1
+            continue
+
 
         safe, msg = check_goplus_security(chain, addr)
         if not safe:
