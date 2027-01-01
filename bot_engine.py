@@ -45,27 +45,42 @@ DEFAULT_STATE = {
 
 CHAIN_ID_MAP = {"ethereum": "1", "bsc": "56", "base": "8453", "arbitrum": "42161"}
 
+BACKUP_FILE = "bot_state_backup.json"
+
 def load_state():
-    if os.path.exists(STATE_FILE):
-        try:
-            with open(STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                for k, v in DEFAULT_STATE.items():
-                    if k not in data:
-                        data[k] = v
-                for sk, sv in DEFAULT_STATE["settings"].items():
-                    if sk not in data["settings"]:
-                        data["settings"][sk] = sv
-                return data
-        except Exception:
-            pass
-    save_state(DEFAULT_STATE)
-    return json.loads(json.dumps(DEFAULT_STATE))
+    defaults = json.loads(json.dumps(DEFAULT_STATE))
+    for path in (STATE_FILE, BACKUP_FILE):
+        if os.path.exists(path):
+            for _ in range(3):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and "balance_usdt" in data:
+                        for k, v in defaults.items():
+                            if k not in data:
+                                data[k] = v
+                        for k, v in defaults["settings"].items():
+                            if k not in data["settings"]:
+                                data["settings"][k] = v
+                        return data
+                except Exception:
+                    time.sleep(0.05)
+    save_state(defaults)
+    return defaults
 
 def save_state(state):
-    state["logs"] = state["logs"][-80:]
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    tmp_file = STATE_FILE + ".tmp"
+    with open(tmp_file, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp_file, STATE_FILE)
+    try:
+        tmp_bak = BACKUP_FILE + ".tmp"
+        with open(tmp_bak, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+        os.replace(tmp_bak, BACKUP_FILE)
+    except Exception:
+        pass
+
 
 def add_log(state, bot_name, msg):
     ts = datetime.now().strftime("%H:%M:%S")
