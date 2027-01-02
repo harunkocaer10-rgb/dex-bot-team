@@ -76,7 +76,7 @@ unlimited_tp = st.sidebar.checkbox("♾️ Unendlicher Take-Profit (nur Trailing
 if unlimited_tp:
     cfg["take_profit_pct"] = 999999.0
 else:
-cfg["take_profit_pct"] = st.sidebar.number_input("Take-Profit (+%)", min_value=5.0, max_value=2000.0, value=min(float(cfg["take_profit_pct"]), 2000.0), step=0.1, format="%.1f")
+    cfg["take_profit_pct"] = st.sidebar.number_input("Take-Profit (+%)", min_value=5.0, max_value=2000.0, value=min(float(cfg["take_profit_pct"]), 2000.0), step=0.1, format="%.1f")
 cfg["trailing_stop_pct"] = st.sidebar.slider("Trailing-Stop (-% vom Hoch)", 2.0, 30.0, float(cfg["trailing_stop_pct"]), 1.0)
 cfg["stop_loss_pct"] = st.sidebar.slider("Stop-Loss (-%)", -30.0, -2.0, float(cfg["stop_loss_pct"]), 1.0)
 cfg["max_daily_loss_pct"] = st.sidebar.slider("Max. Tagesverlust-Stopp (%)", 1.0, 15.0, float(cfg["max_daily_loss_pct"]), 0.5)
