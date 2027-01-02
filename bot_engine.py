@@ -348,6 +348,15 @@ def run_trader_bot(state, approved_tokens):
         pair_addr = pos.get("pair_address") or ""
         cur_price = pos["current_price"]
         try:
+        url = f"{dex_api}/latest/dex/pairs/{pos['chain']}/{pair_addr}" if pair_addr else f"{dex_api}/latest/dex/tokens/{addr}"
+        cur_price = pos["current_price"]
+        vol_m5_now = 0.0
+        liq_now = 0.0
+        c5m_now = 0.0
+        buys5_now = 0
+        sells5_now = 0
+
+        try:
             url = f"{dex_api}/latest/dex/pairs/{pos['chain']}/{pair_addr}" if pair_addr else f"{dex_api}/latest/dex/tokens/{addr}"
             r = requests.get(url, timeout=8)
             if r.status_code == 200:
@@ -356,6 +365,11 @@ def run_trader_bot(state, approved_tokens):
                     best = pairs[0] if pair_addr else max(pairs, key=lambda x: (x.get("liquidity") or {}).get("usd") or 0)
                     p_val = float(best.get("priceUsd") or 0)
                     liq_now = float((best.get("liquidity") or {}).get("usd") or 0)
+                    vol_m5_now = float((best.get("volume") or {}).get("m5") or 0)
+                    c5m_now = float((best.get("priceChange") or {}).get("m5") or 0)
+                    tx5_now = (best.get("txns") or {}).get("m5") or {}
+                    buys5_now = int(tx5_now.get("buys") or 0)
+                    sells5_now = int(tx5_now.get("sells") or 0)
                     jump_ratio = (p_val / cur_price) if cur_price > 0 else 1.0
                     if p_val > 0 and liq_now >= 10000.0 and 0.3 <= jump_ratio <= 1.8:
                         cur_price = p_val
@@ -371,40 +385,23 @@ def run_trader_bot(state, approved_tokens):
         drop = ((pos["highest_price"] - cur_price) / pos["highest_price"]) * 100
         pos["pnl_pct"] = round(pnl, 2)
 
-        # 1. TEILVERKAUF: 50% bei +16% sicher einbuchen
-        if pnl >= 16.0 and not pos.get("partial_sold"):
-            half_tokens = pos["amount_tokens"] * 0.5
-            half_invested = pos["invested_usdt"] * 0.5
-            net_half = half_tokens * cur_price * fee_factor
-            profit_half = net_half - half_invested
-            state["balance_usdt"] = round(state["balance_usdt"] + net_half, 2)
-            pos["amount_tokens"] = pos["amount_tokens"] - half_tokens
-            pos["invested_usdt"] = round(pos["invested_usdt"] - half_invested, 2)
-            pos["partial_sold"] = True
-            state["trade_history"].append({
-                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "symbol": pos["symbol"],
-                "chain": pos["chain"],
-                "invested": round(half_invested, 2),
-                "returned": round(net_half, 2),
-                "profit_usd": round(profit_half, 2),
-                "pnl_pct": round(pnl, 2),
-                "reason": f"Teilverkauf 50% (+{pnl:.1f}%)",
-            })
-            add_log(state, "TRADER", f"TEILVERKAUF 50% {pos['symbol']}: +{pnl:.1f}% | +${profit_half:.2f} gesichert")
-            send_telegram(f"💰 <b>TEILVERKAUF 50%</b>\nCoin: <b>{pos['symbol']}</b> ({pos['chain']})\nPlus: <b>+{pnl:.1f}%</b> (+${profit_half:.2f})")
+        # MEGA-RUN-DETEKTOR: Extremes 5m-Volumen + Kaeuferansturm -> Take-Profit aufheben!
+        if not pos.get("mega_run") and pnl >= 12.0:
+            is_vol_explosion = (vol_m5_now >= 150000.0) or (liq_now > 0 and vol_m5_now >= liq_now * 1.5)
+            is_buyer_frenzy = (buys5_now >= 40 and buys5_now >= sells5_now * 2.2 and c5m_now >= 8.0)
+            if is_vol_explosion and is_buyer_frenzy:
+                pos["mega_run"] = True
+                add_log(state, "TRADER", f"MEGA-RUN ERKANNT {pos['symbol']}: 5m-Vol ${vol_m5_now:,.0f} | {buys5_now} Kaeufe -> TP aufgehoben!")
+                send_telegram(f"🔥 <b>MEGA-RUN ERKANNT: {pos['symbol']}</b> ({pos['chain']})\n5m-Volumen: <b>${vol_m5_now:,.0f}</b> | Käufe (5m): <b>{buys5_now}</b>\nTake-Profit deaktiviert – läuft jetzt frei mit Trailing-Stop!")
 
-
-        # 2. VOLLVERKAUF mit 3-stufigem Gewinn-Schutz
+        # VERKAUFS-LOGIK: Exakt +$5.00 Netto-TP (+15.7%) ODER freier Lauf bei Mega-Run
         reason = None
-        if pnl >= cfg["take_profit_pct"]:
-            reason = f"Take-Profit (+{pnl:.1f}%)"
+        if not pos.get("mega_run") and pnl >= cfg["take_profit_pct"]:
+            reason = f"Take-Profit (+{pnl:.1f}% | +$5.00 Ziel)"
         elif pnl <= cfg["stop_loss_pct"]:
             reason = f"Stop-Loss ({pnl:.1f}%)"
         elif peak_pnl >= 14.0 and drop >= cfg["trailing_stop_pct"]:
             reason = f"Trailing-Stop (-{drop:.1f}% vom Hoch +{peak_pnl:.1f}%)"
-        elif 9.5 <= peak_pnl < 14.0 and pnl <= 5.5:
-            reason = f"Break-Even-Schutz (+{pnl:.1f}% nach Hoch +{peak_pnl:.1f}%)"
         else:
             try:
                 t_open = datetime.strptime(pos["opened_at"], "%H:%M:%S").replace(year=datetime.now().year, month=datetime.now().month, day=datetime.now().day)
