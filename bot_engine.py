@@ -347,9 +347,6 @@ def run_trader_bot(state, approved_tokens):
         addr = pos["token_address"]
         pair_addr = pos.get("pair_address") or ""
         cur_price = pos["current_price"]
-        try:
-        url = f"{dex_api}/latest/dex/pairs/{pos['chain']}/{pair_addr}" if pair_addr else f"{dex_api}/latest/dex/tokens/{addr}"
-        cur_price = pos["current_price"]
         vol_m5_now = 0.0
         liq_now = 0.0
         c5m_now = 0.0
@@ -429,7 +426,6 @@ def run_trader_bot(state, approved_tokens):
             add_log(state, "TRADER", f"VERKAUFT {pos['symbol']}: {reason} | ${profit:+.2f}")
             emoji = "🟢" if profit >= 0 else "🔴"
             send_telegram(f"{emoji} <b>VERKAUFT: {pos['symbol']}</b> ({pos['chain']})\nGrund: {reason}\nErgebnis: <b>${profit:+.2f}</b> | Kontostand: ${state['balance_usdt']:.2f}")
-
         else:
             remaining.append(pos)
 
@@ -463,7 +459,6 @@ def run_trader_bot(state, approved_tokens):
         })
         add_log(state, "TRADER", f"GEKAUFT {tok['symbol']} ({tok['chain']}) für ${size:.2f}")
         send_telegram(f"🚀 <b>NEUER KAUF: {tok['symbol']}</b> ({tok['chain']})\nEinsatz: ${size:.2f} | Preis: ${tok['price_usd']:.6f}\n{tok['dex_url']}")
-
 
 def run_fast_monitor():
     state = load_state()
